@@ -87,3 +87,12 @@ test('candidates: free, partial, busy, blocked — sorted best first', () => {
   assert.deepEqual(list.map((c) => [c.person.id, c.fit, c.status]), [['free', 'full', 'ok'], ['part', 'partial', 'ok'], ['tired', 'full', 'blocked']]);
   assert.equal(list[2].streak, 7);
 });
+
+test('shifts at other houses count: busy there is not free here, and 7 days adds up across houses', () => {
+  const people = [{ id: 'busy', name: 'Busy' }, { id: 'tired', name: 'Tired' }];
+  const avail = people.map((p) => ({ person: p.id, weekday: s.weekday(MON), start: '07:00', end: '15:00' }));
+  const asg = [{ house: 'B', person: 'busy', date: MON, start: '07:00', end: '15:00' }];
+  for (let i = 1; i <= 6; i++) asg.push({ house: i % 2 ? 'A' : 'B', person: 'tired', date: s.dateFromDay(s.dayNumber(MON) - i), start: '07:00', end: '15:00' });
+  const list = s.candidates(s.span(MON, '07:00', '15:00'), people, avail, [], s.effectiveAssignments(asg, []));
+  assert.deepEqual(list.map((c) => [c.person.id, c.streak, c.status]), [['tired', 7, 'blocked']]);
+});

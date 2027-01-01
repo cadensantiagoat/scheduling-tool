@@ -1,11 +1,11 @@
 # House Schedule
 
-A weekly staffing timeline for one residential care house. It shows where a shift is short-staffed, down to the exact hours, and who from the staff/sub/residential bank could fill it without breaking the "no 7 days in a row" rule.
+A weekly staffing timeline for residential care houses. It shows where a shift is short-staffed, down to the exact hours, and who from the staff/sub/residential bank could fill it without breaking the "no 7 days in a row" rule.
 
 Built for one manager. It runs on the homelab at `https://schedule.cadensantiago.com`.
 
 - Requirements and the reasoning behind them: [requirements-expanded.md](requirements-expanded.md)
-- Status: **V1** (one house). V2 (several houses sharing one bank) is planned; see [V2 notes](#v2-notes).
+- Status: several houses sharing one staff bank. Ideas for later: [Next ideas](#next-ideas).
 
 ---
 
@@ -18,7 +18,8 @@ Built for one manager. It runs on the homelab at `https://schedule.cadensantiago
    - **+ Assign** puts someone on the shift. Times are editable, so partial shifts work.
    - **Red buttons** are gaps, like `11a–3p · 1 short`. Tap one to see who could cover, with Call / Text buttons, and log **Asked / Declined / Accepted**. Accepted puts the person on the schedule.
    - **Home visits:** record clients away (initials only). They show on the timeline as a reminder to lower the need.
-4. **Call-outs / PTO:** on the person's page, add an exception. They drop off any shift it overlaps and the gap appears. Delete the exception and they're back on.
+4. **More houses:** Settings → *Add a house*. The new house starts with a copy of the current house's staff counts and shift blocks. With two or more houses, a picker appears at the top right; Week and Settings show the picked house, and each device remembers its last pick. People are shared, so add them only once.
+5. **Call-outs / PTO:** on the person's page, add an exception. They drop off any shift it overlaps and the gap appears. Delete the exception and they're back on.
 
 ---
 
@@ -92,7 +93,7 @@ All of this is in `pb_public/schedule.js`, and each rule has a test.
 
 **Availability** (`availableSpans`). The weekly pattern, plus "extra" exceptions, minus call-out/PTO exceptions. The day before is included so an overnight pattern counts.
 
-**7-day rule** (`streak`, `streakStatus`). Counts the days in a row the person would be working if they also took this shift, looking both back and forward. A shift counts toward the day it **starts**, so an 11p–7a shift counts for the 11p day. 5–6 days shows a warning (assigning asks to confirm). 7 or more is blocked and can't be accepted or assigned. Only shifts at houses in this app count. In V1 that means a sub's days at other homes are invisible.
+**7-day rule** (`streak`, `streakStatus`). Counts the days in a row the person would be working if they also took this shift, looking both back and forward. A shift counts toward the day it **starts**, so an 11p–7a shift counts for the 11p day. 5–6 days shows a warning (assigning asks to confirm). 7 or more is blocked and can't be accepted or assigned. Shifts at **every** house in this app count (`st.working` in `app.js` holds them all), and someone working at one house is never offered for an overlapping gap at another. Shifts at homes that aren't in the app are invisible.
 
 **Candidates** (`candidates`). Everyone active who is free for at least part of the gap and isn't already working then. They're sorted allowed → warned → blocked, then fully free → partly free, then shortest streak, then name. Accepting assigns the largest part of the gap the person is free for.
 
@@ -162,18 +163,16 @@ Done once, on the media VM (`ssh caden@100.109.15.56`):
 
 ---
 
-## Known limits (V1)
+## Known limits
 
-- One house. `app.js` uses the first `houses` row (marked `shortcut:` in the code).
+- Every login can see and edit every house.
+- Houses can be renamed in the app but not deleted, because deleting one also deletes all its shifts. Use the admin UI if you really need to.
 - The 7-day rule only sees shifts entered here.
 - No staff logins, notifications, hours/overtime, or auto-scheduling (deliberately out of scope).
 - Overnight shifts count toward the day they start. Confirm this matches her workplace's rule.
 - The page reloads the week's data after every change. Fine at this size (tens of people).
 
-## V2 notes
+## Next ideas
 
-The data model is ready for multiple houses: schedule rows carry `house`, and `people` is shared. V2 needs:
-- a house picker in the nav, filtering by the chosen house instead of `houses[0]`;
-- the 7-day count to load assignments from **all** houses (drop the house filter on assignments in `load()`);
-- a "who can cover House B's call-out" view, which is `candidates()` run against another house's gap;
-- probably one login per manager, each limited to their house(s) via PocketBase API rules.
+- One login per manager, each limited to their own house(s) through PocketBase API rules.
+- One view listing the gaps of all houses together.
