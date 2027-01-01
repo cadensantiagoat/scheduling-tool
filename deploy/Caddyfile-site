@@ -4,8 +4,9 @@ schedule.cadensantiago.com {
 	import hardening
 	# The PocketBase admin (superuser) UI and login API answer only from the home LAN or
 	# Tailscale; from the internet they look like they don't exist.
+	# pbc_3142635823 is PocketBase's fixed ID for _superusers: the API accepts either one.
 	@admin {
-		path /_/* /api/collections/_superusers/*
+		path /_/* /api/collections/_superusers/* /api/collections/pbc_3142635823/*
 		not remote_ip 10.0.0.0/24 100.64.0.0/10
 	}
 	respond @admin 404

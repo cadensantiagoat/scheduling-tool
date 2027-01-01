@@ -124,11 +124,14 @@ docker build -t house-schedule . && docker run --rm -p 8090:8090 -v "$PWD/pb_dat
 
 Done once, on the media VM (`ssh caden@100.109.15.56`):
 
-1. `git clone <this repo> ~/terri-scheduling`
+1. `git clone https://github.com/cadensantiagoat/scheduling-tool.git ~/terri-scheduling` (the compose block expects that folder name)
 2. Paste `deploy/compose-service.yml` into `~/media/compose.yml` under `services:`.
 3. Append `deploy/Caddyfile-site` to `~/media/caddy/Caddyfile`. Add `schedule.cadensantiago.com` to `DOMAINS` of `cloudflare-ddns`. Copy both changes into `homelab/config/` too.
-4. `cd ~/media && docker compose up -d --build schedule && docker compose up -d cloudflare-ddns && docker restart caddy`
-5. Create the superuser **from home or over Tailscale** (the Caddy block hides the admin UI from the internet). Open `https://schedule.cadensantiago.com/_/`, or get the one-time install link with `docker logs schedule`.
+4. `cd ~/media && docker compose up -d --build schedule && docker compose up -d cloudflare-ddns && docker exec caddy caddy reload --config /etc/caddy/Caddyfile`
+5. Create the superuser, on the VM: `docker exec -it schedule /pb/pocketbase superuser upsert EMAIL 'PASSWORD' --dir=/pb/pb_data`.
+   To open the admin UI, the browser must reach the VM directly. The public name goes through the router, so even at home you look like an outside visitor and get a 404. On your own computer, add this line to `/etc/hosts` (uses Tailscale, so works anywhere it is on; the site won't load on that computer while Tailscale is off):
+   `100.109.15.56 schedule.cadensantiago.com`
+   Then open `https://schedule.cadensantiago.com/_/`.
 6. In the admin UI → `users` → New record: her email + a strong password, **Verified** ticked.
 7. She signs in at `https://schedule.cadensantiago.com`.
 
@@ -152,7 +155,7 @@ Done once, on the media VM (`ssh caden@100.109.15.56`):
 
 - Every collection requires login. Public sign-up is disabled, so only accounts created in the admin UI exist.
 - PocketBase's login rate limiting is on, and it reads the real visitor IP from Caddy's `X-Forwarded-For`.
-- The admin UI and superuser login API are reachable only from the LAN (`10.0.0.0/24`) and Tailscale (`100.64.0.0/10`).
+- The admin UI and superuser login API answer only to LAN (`10.0.0.0/24`) and Tailscale (`100.64.0.0/10`) addresses. The rule covers both the `_superusers` name and its fixed ID `pbc_3142635823`, since the API accepts either. After a PocketBase upgrade, check that both still return 404 from outside.
 - Everything typed into the page is HTML-escaped before display (`esc()` in `app.js`).
 - Clients are stored by initials only.
 - Open question: whether her employer allows staff names and phone numbers on a personal server.
