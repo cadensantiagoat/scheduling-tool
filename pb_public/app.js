@@ -37,7 +37,13 @@ const opts = (values, selected, labels = {}) =>
 
 // --- state and loading -------------------------------------------------------
 
-const st = { view: 'week', week: weekStart(today()), panel: null };
+const HOUSE_KEY = 'house'; // localStorage: the house last looked at on this device
+const st = { view: 'week', week: weekStart(today()), panel: null, houseId: localStorage.getItem(HOUSE_KEY) };
+
+function pickHouse(id) {
+  st.houseId = id;
+  localStorage.setItem(HOUSE_KEY, id);
+}
 
 async function load() {
   const ws = dayNumber(st.week);
@@ -57,15 +63,17 @@ async function load() {
     api.list('home_visits', `start_date <= "${weekEnd}" && end_date >= "${st.week}"`, 'start_date'),
     api.list('cover_requests', between('date', dateFromDay(ws - 1), weekEnd), 'created'),
   ]);
-  // shortcut: V1 uses the first house only; V2 adds a house picker and filters by st.house.
-  st.house = houses[0];
+  st.houses = houses;
+  st.house = houses.find((h) => h.id === st.houseId) ?? houses[0];
   const mine = (r) => r.house === st.house.id;
   Object.assign(st, {
     templates: templates.filter(mine), people, availability, exceptions,
     assignments: assignments.filter(mine), needs: needs.filter(mine), visits: visits.filter(mine), requests: requests.filter(mine),
   });
   // Assignments still standing after call-outs/PTO (see schedule.js effectiveAssignments).
-  st.working = effectiveAssignments(st.assignments, st.exceptions);
+  // From EVERY house, unlike st.assignments: people are shared, so double-booking and the
+  // 7-day rule must see shifts at the other houses too.
+  st.working = effectiveAssignments(assignments, exceptions);
 }
 
 /** Everything about one shift block on one date: need, who's on, and the gaps. */
@@ -74,7 +82,7 @@ function cellInfo(date, t) {
   const need = st.needs.find((n) => n.template === t.id && n.date === date);
   const required = requiredCount(need, st.house);
   const all = st.assignments.map((a) => ({ ...a, span: span(a.date, a.start, a.end) })).filter((a) => overlaps(a.span, win));
-  const on = st.working.filter((a) => overlaps(a.span, win));
+  const on = st.working.filter((a) => a.house === st.house.id && overlaps(a.span, win));
   return { win, need, required, all, on, gaps: findGaps(win, required, on.map((a) => a.span)) };
 }
 
@@ -97,9 +105,12 @@ function renderLogin() {
 }
 
 function renderNav() {
+  const house = st.houses.length > 1
+    ? `<select data-change="switchhouse" aria-label="House">${opts(st.houses.map((h) => h.id), st.house.id, Object.fromEntries(st.houses.map((h) => [h.id, h.name])))}</select>`
+    : `<span class="muted">${esc(st.house.name)}</span>`;
   const tab = (v, text) => `<button class="tab ${st.view === v ? 'active' : ''}" data-act="view" data-view="${v}" ${st.view === v ? 'aria-current="page"' : ''}>${text}</button>`;
   return `<nav>${tab('week', 'Week')}${tab('people', 'People')}${tab('settings', 'Settings')}
-    <span class="spacer"></span><span class="muted">${esc(st.house?.name)}</span><button class="link" data-act="signout">Sign out</button></nav>`;
+    <span class="spacer"></span>${house}<button class="link" data-act="signout">Sign out</button></nav>`;
 }
 
 function renderWeek() {
@@ -169,7 +180,7 @@ function renderSettings() {
       <input name="sort" type="number" value="${t.sort}" aria-label="Order" class="narrow">
       <button>Save</button><button type="button" class="link danger" data-act="deltemplate" data-id="${t.id}">Delete</button>
     </form>`).join('');
-  return `<div class="card"><h2>House</h2>
+  return `<div class="card"><h2>${esc(h.name)}</h2>
     <form data-form="house" class="grid">
       <label>Name <input name="name" value="${esc(h.name)}" required></label>
       <label>Low needs <input name="count_low" type="number" min="0" value="${h.count_low}"></label>
@@ -178,13 +189,18 @@ function renderSettings() {
       <label>Default level <select name="default_activity">${opts(LEVELS, h.default_activity)}</select></label>
       <button>Save</button>
     </form></div>
-  <div class="card"><h2>Shift blocks</h2>
+  <div class="card"><h2>Shift blocks · ${esc(h.name)}</h2>
     <p class="muted">An end time at or before the start time runs past midnight (e.g. 23:00–07:00).</p>
     ${templates}
     <form class="inline" data-form="template">
       <input name="name" placeholder="New block name" aria-label="Name" required>
       <input name="start" type="time" aria-label="Start" required><input name="end" type="time" aria-label="End" required>
       <input name="sort" type="number" value="${st.templates.length}" aria-label="Order" class="narrow"><button>Add</button>
+    </form></div>
+  <div class="card"><h2>Add a house</h2>
+    <p class="muted">Starts with a copy of ${esc(h.name)}'s staff counts and shift blocks, which you can then change. People are shared by all houses.</p>
+    <form class="inline" data-form="newhouse">
+      <input name="name" placeholder="House name" aria-label="House name" required><button>Add house</button>
     </form></div>
   <div class="card"><h2>Backup</h2>
     <p class="muted">Downloads every record as one JSON file. The server also keeps its own backups (see README).</p>
@@ -320,7 +336,8 @@ function saveNeed({ date, template }, fields) {
 /** Refuse an assignment that overlaps the person's other shifts or breaks the 7-day rule. */
 function checkAssignment(personId, date, start, end) {
   const sp = span(date, start, end);
-  if (st.working.some((w) => w.person === personId && overlaps(w.span, sp))) throw new Error(`${nameOf(personId)} is already working then.`);
+  const clash = st.working.find((w) => w.person === personId && overlaps(w.span, sp));
+  if (clash) throw new Error(`${nameOf(personId)} is already working then at ${st.houses.find((h) => h.id === clash.house)?.name}.`);
   const s = streakFor(personId, dayNumber(date));
   if (s.status === 'blocked') throw new Error(`${nameOf(personId)} would be working ${s.n} days in a row (7 is not allowed).`);
   if (s.status === 'warn' && !confirm(`${nameOf(personId)} will be on day ${s.n} in a row. Assign anyway?`)) throw new Error('Not assigned.');
@@ -374,6 +391,7 @@ const ACTIONS = {
 };
 
 const CHANGES = {
+  switchhouse: (el) => run(() => pickHouse(el.value)),
   activity: (el) => run(() => saveNeed(el.dataset, { activity: el.value, custom: false })),
   count: (el) => run(() => saveNeed(el.dataset, { custom: true, required_count: Math.max(0, +el.value || 0) })),
 };
@@ -381,6 +399,12 @@ const CHANGES = {
 const FORMS = {
   login: (d) => run(() => api.signIn(d.email, d.password)),
   house: (d) => run(() => api.update('houses', st.house.id, { ...d, count_low: +d.count_low, count_medium: +d.count_medium, count_high: +d.count_high })),
+  newhouse: (d) => run(async () => {
+    const { count_low, count_medium, count_high, default_activity } = st.house;
+    const house = await api.create('houses', { name: d.name, count_low, count_medium, count_high, default_activity });
+    pickHouse(house.id);
+    for (const { name, start, end, sort } of st.templates) await api.create('shift_templates', { house: house.id, name, start, end, sort });
+  }),
   template: (d, { id }) => run(() => (id ? api.update('shift_templates', id, { ...d, sort: +d.sort }) : api.create('shift_templates', { ...d, sort: +d.sort, house: st.house.id }))),
   assign: (d, { date }) => run(async () => {
     checkAssignment(d.person, date, d.start, d.end);
@@ -413,8 +437,10 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('submit', (e) => {
   e.preventDefault();
-  const f = e.target;
-  FORMS[f.dataset.form](Object.fromEntries(new FormData(f)), f.dataset);
+  const f = e.target, button = e.submitter;
+  const done = FORMS[f.dataset.form](Object.fromEntries(new FormData(f)), f.dataset);
+  // Off until the save finishes, so a double-click can't create two records.
+  if (button) { button.disabled = true; done.finally(() => { button.disabled = false; }); }
 });
 dlg.addEventListener('close', () => { if (st.panel) { st.panel = null; render(); } }); // Esc key
 
